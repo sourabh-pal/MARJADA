@@ -1,5 +1,8 @@
-#Created by Sourabh Pal
+"""Monotone A/R propagation over an immutable original configuration.
 
+See SEMANTICS.md for the exact rule guards and UI request extension.
+No configuration mutation takes place until final validation succeeds.
+"""
 from collections import deque
 from types import SimpleNamespace
 from invocation_paths import iter_invocation_paths
@@ -65,7 +68,14 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                 raise PropagationError(f'No available invocation path to {target}.')
             selected = [first]
         else:
-            selected = choose_paths(target, iterator, set(original), fm.structural, fm.cross_tree)
+            selected = choose_paths(
+                target,
+                iterator,
+                set(original),
+                fm.structural,
+                fm.cross_tree,
+                operation=operation
+            )
             if selected is None:
                 raise PropagationError('Path selection cancelled.')
         if not selected:
@@ -149,14 +159,20 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                         if len(candidates) == 1:
                             answer = {candidates[0]}
                         else:
-                            answer = choose(f'{kind.upper()} for {parent}: choose one child',
-                                            candidates, False, set())
+                            multiple = kind == 'or'
+                            instruction = 'choose one or more children' if multiple else 'choose one child'
+                            answer = choose(f'{kind.upper()} for {parent}: {instruction}',
+                                            candidates, multiple, set())
                             if answer is None:
                                 raise PropagationError('Feature selection cancelled.')
                             answer = set(answer)
-                            if len(answer) != 1 or not answer <= set(candidates):
-                                raise PropagationError('Choose exactly one permitted child.')
-                        include(next(iter(answer)), 'OrX+ FAT')
+                            if (not answer or not answer <= set(candidates)
+                                    or (not multiple and len(answer) != 1)):
+                                raise PropagationError(
+                                    'Choose one or more permitted children.' if multiple
+                                    else 'Choose exactly one permitted child.')
+                        for child in sorted(answer):
+                            include(child, 'OrX+ FAT')
                         changed = True
                         break
                 if changed:

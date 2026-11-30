@@ -3,12 +3,13 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import types
+import traceback
 #import os
 from model import FeatureModel
 from config import Configuration
 from adaptation import AdaptationEngine
-from automatic_add import automatic_add
-from automatic_remove import automatic_remove
+from propagation import adapt
+from model_diagram import ModelDiagram
 
 # GUI
 class MARJADAGUI:
@@ -30,93 +31,80 @@ class MARJADAGUI:
         self.create_menu()
         self.create_styles()
         self.create_layout()
-        self.show_empty_state()
+       
         
     def create_menu(self):
         menubar = tk.Menu(self.root)
         file_menu = tk.Menu(menubar, tearoff=0)
-        file_menu.add_command(label="Open Feature Model...", command=self.open_feature_model)
+        file_menu.add_command(label="Open Feature Model...", 
+                              command=self.open_feature_model)
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.root.destroy)
         menubar.add_cascade(label="File", menu=file_menu)
-        #help_menu = tk.Menu(menubar, tearoff=0)
-        #help_menu.add_command(
-        #    label="About MARJADA",
-        #    command=lambda: messagebox.showinfo(
-        #        "About MARJADA",
-        #        "Model-based Adaptive Reconstruction for "
-        #        "Just-in-time Activation and Deactivation"
-        #    )
-        #)
-        #menubar.add_cascade(label="Help", menu=help_menu)
+       
         self.root.config(menu=menubar)
         
+    
+    
+    
+    # Open file from the local folder
+    # file is in .txt format
+    # file must contain root_feature, feature_model, barebone_feature;
+    # the feature_model must be in the dictionary format
+    
     def open_feature_model(self):
+        
+        # select the file from the local folder.
+        # it is in .txt format
         file_path = filedialog.askopenfilename(
             parent=self.root,
-            title="Select a feature-model data file",
-            filetypes=[
-                ("Feature model data files", "*.txt"),
-                ("Text files", "*.txt")
-            ]
-        )
+            title="Select feature model",
+            filetypes=[("Feature model", "*.txt")]
+            )
+        
+        
+        # stop if no file is selected
         if not file_path:
             return
+
         try:
-            # The selected file must define root_feature,
-            # invocation_features, feature_model and barebone_features.
-            with open(file_path, "r", encoding="utf-8") as source_file:
-                source = source_file.read()
-            module = types.ModuleType("selected_feature_model")
-            exec(compile(source, file_path, "exec"), module.__dict__)
-            required = (
-                "root_feature",
-                "feature_model",
-                "barebone_features"
-            )
-            missing = [name for name in required if not hasattr(module, name)]
-            if missing:
-                raise ValueError(
-                    "The selected file is missing: " + ", ".join(missing)
-                )
-            new_fm = FeatureModel(module.feature_model)
-            new_configuration = Configuration(new_fm, module.barebone_features)
-            new_engine = AdaptationEngine(
-                new_fm,
-                new_configuration,
-                module.root_feature,
-                set()
-            )
+            data = {}
+            # Load the data
+            with open(file_path, encoding="utf-8") as file:
+                exec(compile(file.read(), file_path, "exec"), data)
+                
+            # check whether feature model, barebone model and root feature exist
+            # check whether feature modle is in appropriate format.
+            for name, kind in (("root_feature", str), ("feature_model", dict), ("barebone_features", set)):
+                if name not in data:
+                    raise ValueError(f"Missing variable: {name}")
+                if not isinstance(data[name], kind):
+                    raise ValueError(f"{name} must be {kind.__name__}")
+
+
             
-            # Replace the current model only after successful loading.
-            self.fm = new_fm
-            self.configuration = new_configuration
-            self.engine = new_engine
-            self.root_feature = module.root_feature
+            self.fm = FeatureModel(data["feature_model"])
+            self.barebone_features = set(data["barebone_features"])
+            self.root_feature = data["root_feature"]
+            
+            # invocation features selected by user from GUI,
+            # So, empty invocation feature passed by set()
             self.invocation_features = set()
-            self.barebone_features = set(module.barebone_features)
+            
+            self.configuration = Configuration(self.fm, self.barebone_features)
+            self.engine = AdaptationEngine(self.fm, self.configuration, self.root_feature, self.invocation_features)
+
             self.data_file = file_path
             self.refresh_all()
             self.result_text.delete("1.0", tk.END)
-            self.result_text.insert(
-                tk.END,
-                "Feature model loaded successfully.\\\n"
-                f"File: {file_path}\\\n"
-                f"Features: {len(self.fm.features)}\\\n"
-            )
+            self.result_text.insert(tk.END, "Feature model loaded successfully.\n")
+
         except Exception as error:
-            messagebox.showerror(
-                "Feature Model Load Error",
-                f"Could not load the selected file.\\\n\\\n{error}"
-            )
-            
-    def show_empty_state(self):
-        self.result_text.delete("1.0", tk.END)
-        self.result_text.insert(
-            tk.END,
-            "No feature model loaded.\\\n"
-            "Select File → Open Feature Model... to load a data file."
-        )
+            messagebox.showerror("Feature Model Load Error", str(error), parent=self.root)
+    
+    
+    
+   
         
     # STYLES
     def create_styles(self):
@@ -154,26 +142,38 @@ class MARJADAGUI:
         self.main_panes.add(right, minsize=420, width=620, stretch="always")
         self.layout_panels = (left, middle, right)
 
+
+
         def scroll_view(parent, widget_class, **options):
             frame = ttk.Frame(parent)
             frame.rowconfigure(0, weight=1)
             frame.columnconfigure(0, weight=1)
             view = widget_class(frame, **options)
-            vertical = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=view.yview)
-            horizontal = ttk.Scrollbar(frame, orient=tk.HORIZONTAL, command=view.xview)
-            view.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+            vertical = ttk.Scrollbar(frame, orient=tk.VERTICAL, 
+                                     command=view.yview)
+            horizontal = ttk.Scrollbar(frame, orient=tk.HORIZONTAL, 
+                                       command=view.xview)
+            view.configure(yscrollcommand=vertical.set, 
+                           xscrollcommand=horizontal.set)
             view.grid(row=0, column=0, sticky="nsew")
             vertical.grid(row=0, column=1, sticky="ns")
             horizontal.grid(row=1, column=0, sticky="ew")
             return frame, view
 
+
+
         left.rowconfigure(1, weight=1)
         left.columnconfigure(0, weight=1)
+        
         ttk.Label(left, text="Feature Model", style="Section.TLabel").grid(
             row=0, column=0, sticky="w", pady=(0, 6))
+        
         frame, self.tree = scroll_view(
-            left, ttk.Treeview, columns=("relation", "state"), show="tree headings")
+            left, ttk.Treeview, columns=("relation", "state"), 
+            show="tree headings")
+        
         frame.grid(row=1, column=0, sticky="nsew")
+        
         for column, label, width in (("#0", "Feature", 260),
                                       ("relation", "Relation", 110),
                                       ("state", "State", 85)):
@@ -183,6 +183,8 @@ class MARJADAGUI:
         middle.columnconfigure(0, weight=1)
         middle.rowconfigure(1, weight=1, uniform="feature_lists")
         middle.rowconfigure(3, weight=1, uniform="feature_lists")
+        
+        
         for row, label, attribute in ((0, "Active Configuration", "active_list"),
                                       (2, "Inactive Features", "inactive_list")):
             ttk.Label(middle, text=label, style="Section.TLabel").grid(
@@ -197,27 +199,38 @@ class MARJADAGUI:
         header = ttk.Frame(right)
         header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         header.columnconfigure(0, weight=1)
+        
         ttk.Label(header, text="Adaptation Request", style="Section.TLabel").grid(
             row=0, column=0, sticky="w")
+        
         self.invocation_button = ttk.Button(
-            header, text="Invocation Features", command=self.open_invocation_dropdown)
+            header, text="Invocation Features", 
+            command=self.open_invocation_dropdown)
+        
         self.invocation_button.grid(row=0, column=1, sticky="e", padx=(8, 0))
         self.invocation_popup = None
         request_frame = ttk.Frame(right)
         request_frame.grid(row=1, column=0, sticky="ew")
         request_frame.columnconfigure(1, weight=1)
-        ttk.Label(request_frame, text="Operation:").grid(row=0, column=0, sticky="w")
+        
+        ttk.Label(request_frame, text="Operation:").grid(row=0, column=0, 
+                                                         sticky="w")
+        
         self.operation = ttk.Combobox(request_frame, values=["ADD", "REMOVE"],
                                       state="readonly", width=12)
+        
         self.operation.current(0)
         self.operation.grid(row=0, column=1, sticky="w", padx=8, pady=4)
         ttk.Label(request_frame, text="Feature:").grid(row=1, column=0, sticky="w")
         self.feature_combo = ttk.Combobox(request_frame, state="readonly", width=18)
         self.feature_combo.grid(row=1, column=1, sticky="ew", padx=8, pady=4)
-        self.operation.bind("<<ComboboxSelected>>", lambda event: self.refresh_feature_combo())
+        self.operation.bind("<<ComboboxSelected>>", 
+                            lambda event: self.refresh_feature_combo())
         self.apply_button = ttk.Button(right, text="Apply Adaptation",
                                        command=self.apply_adaptation)
         self.apply_button.grid(row=2, column=0, sticky="ew", pady=8)
+        
+        
         ttk.Label(right, text="Verification Result", style="Section.TLabel").grid(
             row=3, column=0, sticky="w", pady=(6, 5))
         frame, self.result_text = scroll_view(
@@ -228,47 +241,104 @@ class MARJADAGUI:
         bottom.grid(row=1, column=0, sticky="ew", padx=10, pady=(0, 10))
         for column, (label, command) in enumerate((
                 ("Reset Configuration", self.reset_configuration),
-                ("Show Active Graph", self.show_graph),
-                ("Verify Configuration", self.verify_current_configuration))):
+                #("Show Active Graph", self.show_graph),
+                ("Verify Configuration", self.verify_current_configuration),
+                ("Show Model", self.open_model_selector))):
             ttk.Button(bottom, text=label, command=command).grid(
                 row=0, column=column, sticky="w", padx=(0, 10))
 
 
 
-    # Verify the Barebone configuration or active configuration
-    def verify_current_configuration(self):
+    def open_model_selector(self):
         
+        if self.fm is None:
+            messagebox.showwarning("No Feature Model", 
+                                   "Load a feature model first.", 
+                                   parent=self.root)
+            return
+        
+        popup = tk.Toplevel(self.root)
+        popup.title("Show Model")
+        popup.transient(self.root)
+        popup.resizable(False, False)
+        
+        ttk.Label(popup, 
+                  text="Choose a model diagram:").pack(anchor="w", 
+                                                       padx=16, 
+                                                       pady=(16, 8))
+                  
+        choice = ttk.Combobox(popup, 
+                              state="readonly", 
+                              values=["Feature Model", 
+                                      "Barebone", 
+                                      "Active Configuration"], 
+                              width=28)
+        choice.current(0)
+        choice.pack(fill=tk.X, padx=16)
+        
+        
+        
+        def apply():
+            
+            label = choice.get()
+            mode = {"Feature Model":"whole", 
+                    "Barebone":"barebone",
+                    "Active Configuration":"current"}[label]
+                    
+            selected = (set(self.barebone_features) 
+                        if mode == "barebone" else
+                        set(self.configuration.active) 
+                        if mode == "current" else None)
+            
+            config = self.configuration
+            
+            ModelDiagram(self.root, self.fm, self.root_feature, 
+                         selected, mode=mode,
+                         baseline=set(self.barebone_features),
+                         current_provider=lambda: set(config.active),
+                         invocation_provider=lambda engine=self.engine: set(
+                             engine.invocation_features))
+            popup.destroy()
+            
+        buttons = ttk.Frame(popup)
+        buttons.pack(fill=tk.X, padx=16, pady=(4, 16))
+        ttk.Button(buttons, text="Cancel", 
+                   command=popup.destroy).pack(side=tk.LEFT)
+        ttk.Button(buttons, text="Apply", 
+                   command=apply).pack(side=tk.RIGHT)
+        popup.grab_set()
+
+
+
+    def verify_current_configuration(self):
         if self.engine is None or self.configuration is None:
             messagebox.showwarning(
                 "No Feature Model",
                 "Load a feature model first.",
                 parent=self.root
-                )
-            return
-        
-        # Invocation feature selected based on the choice of the user
-        self.engine.invocation_features = set(self.invocation_features)
-        valid, messages = self.engine.verify_configuration()
-        
-        status = ("REALISABLE" if valid else "NOT REALISABLE")
-        
-        report = (
-            f"CURRENT CONFIGURATION: {status}\n\n" + "\n".join(messages)
             )
-        
+            return
+        # Use only the selection committed through Apply.
+        self.engine.invocation_features = set(
+            self.invocation_features
+        )
+        valid, messages = self.engine.verify_configuration()
+        status = (
+            "REALISABLE"
+            if valid
+            else "NOT REALISABLE"
+        )
+        report = (
+            f"CURRENT CONFIGURATION: {status}\n\n"
+            + "\n".join(messages)
+        )
         self.result_text.delete("1.0", tk.END)
         self.result_text.insert(tk.END, report)
-        
-        
-        
-        
     def close_invocation_dropdown(self):
         popup = self.invocation_popup
         if popup is not None and popup.winfo_exists():
             popup.destroy()
         self.invocation_popup = None
-        
-        
     def refresh_invocation_selection(self):
         """Keep invocation features limited to active features."""
         if self.configuration is None or self.engine is None:
@@ -291,37 +361,38 @@ class MARJADAGUI:
             ),
             state="normal"
         )
-        
-        
-    # Open Invocation feature list in the drop down from all the active features
     def open_invocation_dropdown(self):
-        
         if self.configuration is None or self.engine is None:
             messagebox.showwarning(
                 "No Feature Model",
                 "Load a feature model first.",
                 parent=self.root
-                )
+            )
             return
-        
         # Clicking the button again closes the dropdown.
-        if (self.invocation_popup is not None
+        if (
+            self.invocation_popup is not None
             and self.invocation_popup.winfo_exists()
-            ):
+        ):
             self.close_invocation_dropdown()
             return
-        
         active_features = sorted(self.configuration.active)
         popup = tk.Toplevel(self.root)
         self.invocation_popup = popup
         popup.withdraw()
         popup.overrideredirect(True)
         popup.transient(self.root)
-        frame = ttk.Frame(popup, padding=10, relief="solid", borderwidth=1)
+        frame = ttk.Frame(
+            popup,
+            padding=10,
+            relief="solid",
+            borderwidth=1
+        )
         frame.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(frame,text="Choose active invocation features:"
-                  ).pack(anchor="w", pady=(0, 8))
-                  
+        ttk.Label(
+            frame,
+            text="Choose active invocation features:"
+        ).pack(anchor="w", pady=(0, 8))
         # Scrollable checkbox list.
         list_frame = ttk.Frame(frame)
         list_frame.pack(fill=tk.BOTH, expand=True)
@@ -330,102 +401,104 @@ class MARJADAGUI:
             width=280,
             height=min(260, max(60, len(active_features) * 28)),
             highlightthickness=0
-            )
-        scrollbar = ttk.Scrollbar(list_frame, orient=tk.VERTICAL, command=canvas.yview)
+        )
+        scrollbar = ttk.Scrollbar(
+            list_frame,
+            orient=tk.VERTICAL,
+            command=canvas.yview
+        )
         canvas.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         choices_frame = ttk.Frame(canvas)
-        
-        window_id = canvas.create_window((0, 0), window=choices_frame, anchor="nw")
-        
-        choices_frame.bind("<Configure>", lambda event: canvas.configure(
-            scrollregion=canvas.bbox("all")
+        window_id = canvas.create_window(
+            (0, 0),
+            window=choices_frame,
+            anchor="nw"
+        )
+        choices_frame.bind(
+            "<Configure>",
+            lambda event: canvas.configure(
+                scrollregion=canvas.bbox("all")
             )
         )
-        canvas.bind("<Configure>",
-                    lambda event: canvas.itemconfigure(window_id, width=event.width)
-                    )
-        
-        # These are multiple choices until Apply is pressed.
+        canvas.bind(
+            "<Configure>",
+            lambda event: canvas.itemconfigure(
+                window_id,
+                width=event.width
+            )
+        )
+        # These are draft choices until Apply is pressed.
         variables = {}
         for feature in active_features:
             variable = tk.BooleanVar(
                 master=popup,
-                value=feature in self.invocation_features)
+                value=feature in self.invocation_features
+            )
             variables[feature] = variable
             ttk.Checkbutton(
-                choices_frame, text=feature, variable=variable
-                ).pack(anchor="w", padx=4, pady=3)
-        
-        
-        # Apply selection of the invocation features
+                choices_frame,
+                text=feature,
+                variable=variable
+            ).pack(anchor="w", padx=4, pady=3)
         def apply_selection():
             selected = {
                 feature
                 for feature, variable in variables.items()
                 if variable.get()
             }
-            
             # Recheck against the current active configuration.
-            selected.intersection_update(self.configuration.active)
+            selected.intersection_update(
+                self.configuration.active
+            )
             if not selected:
                 messagebox.showwarning(
                     "Invocation Features",
                     "Choose at least one active feature.",
                     parent=popup
-                    )
+                )
                 return
-            
             self.invocation_features = set(selected)
             self.engine.invocation_features = set(selected)
             self.refresh_invocation_selection()
             self.close_invocation_dropdown()
-            
-            
         buttons = ttk.Frame(frame)
         buttons.pack(fill=tk.X, pady=(10, 0))
         
         ttk.Button(
-            buttons, text="Cancel", command=self.close_invocation_dropdown
-            ).pack(side=tk.RIGHT)
+            buttons,
+            text="Cancel",
+            command=self.close_invocation_dropdown).pack(side=tk.RIGHT)
             
         ttk.Button(
-            buttons, text="Apply", command=apply_selection
-            ).pack(side=tk.RIGHT, padx=(0, 8))
-            
-        popup.bind(
-            "<Escape>",
-            lambda event: self.close_invocation_dropdown()
-            )
+            buttons,
+            text="Apply",
+            command=apply_selection
+        ).pack(side=tk.RIGHT, padx=(0, 8))
+        popup.bind("<Escape>", lambda event: self.close_invocation_dropdown())
         
         popup.update_idletasks()
-        
         x = self.invocation_button.winfo_rootx()
         y = (
             self.invocation_button.winfo_rooty()
             + self.invocation_button.winfo_height()
-            )
-        
-        
+        )
         # Keep the dropdown within the screen.
         x = max(
             0,
             min(x, popup.winfo_screenwidth() - popup.winfo_reqwidth())
-            )
-        
+        )
         y = max(
             0,
             min(y, popup.winfo_screenheight() - popup.winfo_reqheight())
-            )
-        
+        )
         popup.geometry(f"+{x}+{y}")
         popup.deiconify()
         popup.focus_set()
-    
-    
-    
-    
+        
+        
+        
     # REFRESH EVERYTHING
     def refresh_all(self):
         self.close_invocation_dropdown()
@@ -437,17 +510,11 @@ class MARJADAGUI:
             self.refresh_invocation_selection()
             self.refresh_tree()
             return
-        
-        
         # Read the configuration updated by ADD/REMOVE.
         self.refresh_configuration()
-        
-        
         # REMOVE shows active features; ADD shows inactive features.
         self.refresh_feature_combo()
         self.refresh_invocation_selection()
-        
-        
         # Rebuild feature tree with current active/inactive states.
         self.refresh_tree()
         self.root.update_idletasks()
@@ -456,23 +523,22 @@ class MARJADAGUI:
         
         
     # REFRESH CONFIGURATION
+    # After Adaptation It refresh the active and inactive 
+    # features and show in the GUI
     def refresh_configuration(self):
         
         # Active
         self.active_list.delete(0,tk.END)
-        
         for feature in sorted(self.configuration.active):
-            self.active_list.insert(tk.END,feature)
+            self.active_list.insert(tk.END, feature)
             
         # Inactive
-        self.inactive_list.delete(0, tk.END)
-        
+        self.inactive_list.delete(0,tk.END)
         for feature in sorted(self.configuration.inactive):
             self.inactive_list.insert(tk.END,feature)
-            
-            
-            
-            
+    
+    
+    
     # REFRESH FEATURE COMBOBOX
     def refresh_feature_combo(self):
         if self.configuration is None:
@@ -487,97 +553,56 @@ class MARJADAGUI:
 
         self.feature_combo["values"] = values
         self.feature_combo.set("Select Feature")
-        
-        
-        
-        
 
     # REFRESH FEATURE TREE
     def refresh_tree(self):
-        
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-            
+        items = self.tree.get_children()
+        if items:
+            self.tree.delete(*items)
         if self.fm is None or self.root_feature is None:
             return
-        
-        self.insert_feature(self.root_feature, None, "root")
-        
-        
-        
-        
-    # INSERT FEATURE
-    def insert_feature(self, feature, parent_id, relation ):
-        
-        state = ("ACTIVE"
-                 if feature in self.configuration.active
-                 else "INACTIVE"
-                 )
-        
-        node = self.tree.insert(
-            parent_id or "",
-            tk.END,
-            text=feature,
-            values=(relation, state),
-            open=True)
-        
-        # Mandatory
-        for child in self.fm_children("mandatory", feature):
-            self.insert_relation(node, child, "mandatory")
-            
-        # Optional
-        for child in self.fm_children("optional", feature):
-            self.insert_relation(node, child, "optional")
-            
-            
-            
-        # XOR
-        for child in self.fm_children("xor", feature):
-            self.insert_relation(node, child, "XOR")
-            
-            
-        # OR
-        for child in self.fm_children("or", feature):
-            self.insert_relation(node, child, "OR")
-            
-            
-            
-    # INSERT RELATION
+        seen = set()
+        self._insert_feature_branch(self.root_feature, None, "root", seen)
+        for feature in sorted(self.fm.features - seen):
+            self._insert_feature_branch(feature, None, "unattached", seen)
+
+    def _insert_feature_branch(self, feature, parent_id, relation, seen):
+        # Iterative traversal also handles deep models and shared/cyclic links.
+        stack = [(feature, parent_id or "", relation)]
+        while stack:
+            name, parent, kind = stack.pop()
+            repeated = name in seen
+            state = "ACTIVE" if name in self.configuration.active else "INACTIVE"
+            node = self.tree.insert(parent, tk.END, text=name,
+                                    values=(kind + (" (reference)" if repeated else ""), state),
+                                    open=True)
+            if repeated:
+                continue
+            seen.add(name)
+            descendants = []
+            for key, label in (("mandatory", "mandatory"), ("optional", "optional"),
+                               ("xor", "XOR"), ("or", "OR")):
+                descendants.extend((child, node, label)
+                                   for child in sorted(self.fm_children(key, name)))
+            stack.extend(reversed(descendants))
+
+    def insert_feature(self, feature, parent_id, relation):
+        self._insert_feature_branch(feature, parent_id, relation, set())
+
     def insert_relation(self, parent_node, feature, relation):
-        state = (
-            "ACTIVE"
-            if feature in self.configuration.active
-            else "INACTIVE"
-            )
-        
-        node = self.tree.insert(
-            parent_node,
-            tk.END,
-            text=feature,
-            values=(relation, state),
-            open=True
-            )
-        
-        
-        # Recursive children
-        for (relation_key, relation_name) in [
-            ("mandatory", "mandatory"),
-            ("optional", "optional"),
-            ("xor", "XOR"),
-            ("or", "OR")
-            ]:
-            
-            for child in self.fm_children(relation_key, feature):
-                self.insert_relation(node, child, relation_name)
-                
-                
-                
+        self._insert_feature_branch(feature, parent_node, relation, set())
     # GET CHILDREN
-    def fm_children(self, relation_type, feature):
-        return (self.fm.structural[relation_type].get(feature, []))
-    
-    
-    
+    def fm_children(
+        self,
+        relation_type,
+        feature
+    ):
+        return (
+            self.fm.structural.get(relation_type, {}).get(
+                feature,
+                []
+            )
+        )
     @staticmethod
     def insert_colored_invocation_path(widget, path, active):
         """Tag complete missing feature names, never matching substrings."""
@@ -588,7 +613,7 @@ class MARJADAGUI:
             tags = ("missing_feature",) if feature not in active else ()
             widget.insert(tk.END, feature, tags)
 
-    def choose_invocation_paths(self, target, path_iterator, active, structural, cross_tree, operation="ADD"):
+    def choose_invocation_paths(self, target, path_iterator, active, structural, cross_tree, operation):
         """Browse shortest-first paths, preview their union, confirm or return."""
         popup = tk.Toplevel(self.root)
         popup.title("Choose invocation paths")
@@ -945,62 +970,55 @@ class MARJADAGUI:
     
     
     
-    
-    
-    # ========================================================
+   
     # APPLY ADAPTATION
-    # ========================================================
     def apply_adaptation(self):
+        
         if self.engine is None or self.configuration is None:
-            messagebox.showwarning(
-                "No Feature Model",
-                "Load a feature model first."
-            )
+            messagebox.showwarning("No Feature Model", "Load a feature model first.", parent=self.root)
             return
         operation = self.operation.get()
         feature = self.feature_combo.get()
-        if feature not in self.fm.features:
-            messagebox.showwarning(
-                "Feature required",
-                "Choose a feature first."
-            )
+        if operation not in ("ADD", "REMOVE"):
+            messagebox.showwarning("Operation required", "Choose ADD or REMOVE.", parent=self.root)
             return
-        if operation == "ADD":
-            self.engine.invocation_features = set(
-                self.invocation_features
-            )
-            success, messages = automatic_add(
+        if feature not in self.fm.features:
+            messagebox.showwarning("Feature required", "Choose a feature first.", parent=self.root)
+            return
+
+        self.engine.invocation_features = set(self.invocation_features)
+        original = set(self.configuration.active)
+        self.result_text.delete("1.0", tk.END)
+        self.result_text.insert(tk.END, f"Processing {operation}: {feature}...\n")
+        self.root.update_idletasks()
+        try:
+            success, messages = adapt(
                 self.engine,
+                operation,
                 feature,
                 self.choose_add_features,
                 choose_paths=self.choose_invocation_paths
             )
-        elif operation == "REMOVE":
-            self.engine.invocation_features = set(
-                self.invocation_features
+        except Exception as error:
+            # Unexpected callback/runtime errors must be visible in the GUI.
+            self.configuration.update(original)
+            details = traceback.format_exc()
+            self.result_text.delete("1.0", tk.END)
+            self.result_text.insert(tk.END, details + "\nADAPTATION NOT APPLIED. Configuration unchanged.")
+            self.refresh_all()
+            messagebox.showerror(
+                "Adaptation error",
+                f"{type(error).__name__}: {error}\n\nDetails are shown in Verification Result.",
+                parent=self.root
             )
-            success, messages = automatic_remove(
-                self.engine,
-                feature,
-                self.choose_add_features,
-                choose_paths=lambda *args: self.choose_invocation_paths(
-                    *args, operation="REMOVE"
-                )
-            )
-        else:
             return
+
         self.result_text.delete("1.0", tk.END)
-        self.result_text.insert(
-            tk.END,
-            "\n\n".join(messages)
-        )
+        self.result_text.insert(tk.END, "\n\n".join(messages))
         if not success and not any("ADAPTATION NOT APPLIED" in message for message in messages):
-            self.result_text.insert(
-                tk.END,
-                "\n\nADAPTATION NOT APPLIED. "
-                "Configuration unchanged.\n"
-            )
+            self.result_text.insert(tk.END, "\n\nADAPTATION NOT APPLIED. Configuration unchanged.\n")
         self.refresh_all()
+
     # ========================================================
     # RESET CONFIGURATION
     # ========================================================
@@ -1021,60 +1039,29 @@ class MARJADAGUI:
         self.refresh_all()
         
         
-        
-        
-
-    # SHOW ACTIVE GRAPH
-    def show_graph(self):
-        
-        if self.engine is None:
-            messagebox.showwarning("No Feature Model", "Load a feature model first.")
-            return
-        
-        active = (self.configuration.active)
-        graph = (self.engine.build_graph(active))
-        window = tk.Toplevel(self.root)
-        window.title("Active Feature Graph")
-        window.geometry("950x700")
-        text = tk.Text(window, wrap=tk.WORD, font=("Courier New", 11))
-        text.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-        text.insert(tk.END, "ACTIVE FEATURE GRAPH\n")
-        text.insert(tk.END, "====================\n\n")
-        
-        for source in sorted(graph):
-            
-            if not graph[source]:
-                continue
-            
-            text.insert(tk.END, f"{source}\n")
-            
-            for (target, relation) in graph[source]:
-                text.insert(tk.END, f"    --{relation}--> " f"{target}\n")
-            text.insert(tk.END, "\n")
-            
-            
-   
-    # # SHOW INVOCATION PATH
-    # def show_invocation_path(self):
+    # # ========================================================
+    # # SHOW ACTIVE GRAPH
+    # # ========================================================
+    # def show_graph(self):
     #     if self.engine is None:
     #         messagebox.showwarning("No Feature Model", "Load a feature model first.")
     #         return
     #     active = (
     #         self.configuration.active
     #     )
-    #     #invocation_features = (
-    #     #    self.engine.find_invocation_features(
-    #     #        active
-    #     #    )
-    #     #)
+    #     graph = (
+    #         self.engine.build_graph(
+    #             active
+    #         )
+    #     )
     #     window = tk.Toplevel(
     #         self.root
     #     )
     #     window.title(
-    #         "Invocation Paths"
+    #         "Active Feature Graph"
     #     )
     #     window.geometry(
-    #         "900x650"
+    #         "950x700"
     #     )
     #     text = tk.Text(
     #         window,
@@ -1092,49 +1079,70 @@ class MARJADAGUI:
     #     )
     #     text.insert(
     #         tk.END,
-    #         "INVOCATION FEATURES\n"
+    #         "ACTIVE FEATURE GRAPH\n"
     #     )
     #     text.insert(
     #         tk.END,
-    #         "===================\n\n"
+    #         "====================\n\n"
     #     )
-    #     for feature in sorted(
-    #         self.invocation_features
+    #     for source in sorted(
+    #         graph
     #     ):
+    #         if not graph[source]:
+    #             continue
     #         text.insert(
     #             tk.END,
-    #             f"* {feature}\n"
+    #             f"{source}\n"
     #         )
-    #     text.insert(
-    #         tk.END,
-    #         "\n\nPATHS TO ACTIVE FEATURES\n"
-    #     )
-    #     text.insert(
-    #         tk.END,
-    #         "========================\n\n"
-    #     )
+    #         for (
+    #             target,
+    #             relation
+    #         ) in graph[source]:
+    #             text.insert(
+    #                 tk.END,
+    #                 f"    --{relation}--> "
+    #                 f"{target}\n"
+    #             )
+    #         text.insert(
+    #             tk.END,
+    #             "\n"
+    #         )
+  
+    # # SHOW INVOCATION PATH 
+    # def show_invocation_path(self):
+    #     if self.engine is None:
+    #         messagebox.showwarning("No Feature Model", 
+    #                                "Load a feature model first.")
+    #         return
+    #     active = (self.configuration.active)
+    #     #invocation_features = (
+    #     #    self.engine.find_invocation_features(
+    #     #        active
+    #     #    )
+    #     #)
+    #     window = tk.Toplevel(self.root)
+    #     window.title("Invocation Paths")
+    #     window.geometry("900x650")
+    #     text = tk.Text(window, wrap=tk.WORD,font=("Courier New", 11))
+    #     text.pack(fill=tk.BOTH,expand=True,padx=10,pady=10)
+    #     text.insert(tk.END, "INVOCATION FEATURES\n")
+    #     text.insert(tk.END, "===================\n\n")
+    #
+    #     for feature in sorted(self.invocation_features):
+    #         text.insert(tk.END,f"* {feature}\n")
+    #     text.insert(tk.END,"\n\nPATHS TO ACTIVE FEATURES\n")
+    #     text.insert(tk.END,"========================\n\n")
+    #
     #     for feature in sorted(active):
     #         # Invocation feature itself
     #         # is not shown as py path to itself.
     #         if feature in self.invocation_features:
     #             continue
-    #         path = (self.engine.find_invocation_path(active, feature))
+    #         path, _ = self.engine.find_invocation_path(active, feature)
     #         if path is None:
-    #             text.insert(
-    #                 tk.END,
-    #                 f"{feature}\n"
-    #                 f"    NO INVOCATION PATH\n\n"
-    #             )
+    #             text.insert(tk.END, f"{feature}\n" 
+    #                         f"  NO INVOCATION PATH\n\n")
     #         else:
-    #             text.insert(
-    #                 tk.END,
-    #                 f"{feature}\n"
-    #             )
-    #             text.insert(
-    #                 tk.END,
-    #                 "    "
-    #                 + self.engine.format_path(
-    #                     path
-    #                 )
-    #                 + "\n\n"
-    #             )
+    #             text.insert(tk.END, f"{feature}\n")
+    #             text.insert(tk.END, "    " + self.engine.format_path(path)
+    #                         + "\n\n")

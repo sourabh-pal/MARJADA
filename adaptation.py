@@ -655,7 +655,7 @@ class AdaptationEngine:
 
         for relation_type in ["mandatory", "optional", "xor", "or"]:
 
-            relations = self.fm.structural[relation_type]
+            relations = self.fm.structural.get(relation_type, {})
 
             for parent, children in relations.items():
 
@@ -669,7 +669,7 @@ class AdaptationEngine:
 
         # Requires relations
 
-        for source, targets in self.fm.cross_tree["requires"].items():
+        for source, targets in self.fm.cross_tree.get("requires", {}).items():
 
             if source not in active:
                 continue
@@ -699,7 +699,7 @@ class AdaptationEngine:
     #
     #     for relation_type in ["mandatory", "optional", "xor", "or"]:
     #
-    #         relations = self.fm.structural[relation_type]
+    #         relations = self.fm.structural.get(relation_type, {})
     #
     #         for parent, children in relations.items():
     #
@@ -709,7 +709,7 @@ class AdaptationEngine:
     #
     #     # Requires relations
     #
-    #     for source, targets in self.fm.cross_tree["requires"].items():
+    #     for source, targets in self.fm.cross_tree.get("requires", {}).items():
     #
     #         for target in targets:
     #
@@ -727,95 +727,34 @@ class AdaptationEngine:
     
     # FIND INVOCATION PATH
 
-    def find_invocation_path(self, active, target, dependent_features):
+    def find_invocation_path(self, active, target, dependent_features=None):
+        """Return an active BFS path plus missing nodes on a shortest full path.
 
-        graph = self.build_graph(active)
-
-        queue = deque()
-
-        visited = set()
-
-        parent = {}
-
-        # Start BFS from invocation features
-
-        for invocation_feature in (self.invocation_features):
-
-            queue.append(invocation_feature)
-
-            visited.add(invocation_feature)
-
-            parent[invocation_feature] = None
-
-        # BFS
-    
-        while queue:
-
-            current = queue.popleft()
-
-            if current == target:
-                break
-
-            for (next_feature, relation) in graph.get(current, []):
-
-                if next_feature not in visited:
-
-                    visited.add(next_feature)
-
-                    parent[next_feature] = (current, relation)
-
-                    queue.append(next_feature)
-
-        
-        
-        
-        complete_graph = self.build_graph(self.fm.features)
-        invocation_path_feature_set = self.FindMissingFeature(
-            complete_graph, target, dependent_features)
-        invocation__feature_needed = invocation_path_feature_set - active
-        
-        
-        # Target unreachable
-
-        if target not in visited:
-
-            return (None, invocation__feature_needed)
-
-        # Reconstruct path
-
-        path = []
-
-        current = target
-
-        while current is not None:
-
-            previous_info = (parent[current])
-
-            if previous_info is None:
-
-                path.append((current,None))
-
-                break
-
-            previous, relation = (previous_info)
-
-            path.append((current, relation))
-
-            current = previous
-
-        path.reverse()
-
-        return (path, invocation__feature_needed)
-
-
-
-
-                
-                
-        
-        
-    
-    # FORMAT PATH
+        dependent_features is retained for compatibility with earlier callers.
+        """
+        def search(nodes):
+            graph = self.build_graph(nodes)
+            parents = {node: None for node in sorted(self.invocation_features & set(nodes))}
+            queue = deque(parents)
+            while queue:
+                source = queue.popleft()
+                if source == target:
+                    path = []
+                    current = source
+                    while current is not None:
+                        info = parents[current]
+                        path.append((current, info[1] if info else None))
+                        current = info[0] if info else None
+                    return list(reversed(path))
+                for child, relation in graph.get(source, []):
+                    if child not in parents:
+                        parents[child] = (source, relation)
+                        queue.append(child)
+            return None
+        path = search(set(active))
+        full_path = path or search(self.fm.features)
+        missing = {node for node, _ in (full_path or [])} - set(active)
+        return path, missing
 
     def format_path(self, path):
 
@@ -837,14 +776,16 @@ class AdaptationEngine:
 
 
 
-
+    # ============================================================
     # FIND ALL REACHABLE FEATURES
     # Find all reachable features in the active configuration
     #   from the invocation features
-    # It check whether all the features in the active configuration is reachable from the invocation feature
- 
+    # ============================================================
 
-    def get_reachable_features(self, active, invocation_features):
+    def get_reachable_features(self,
+                               active,
+                               invocation_features
+                               ):
     
         active = set(active)
         invocation_features = set(invocation_features)
@@ -1057,9 +998,6 @@ class AdaptationEngine:
     #     return dependent_to_remove
 
     
-    # Verify realizability of the Bbarebone configuration or correct configuration.
-    
-    
     
     def verify_configuration(self):
         # Copies only: verification must not modify configuration.
@@ -1068,51 +1006,49 @@ class AdaptationEngine:
 
         messages = []
         results = {}
-        
-        # verify all conditions
+
         def check(category, condition, failure):
             results.setdefault(category, True)
 
             if not condition:
                 results[category] = False
                 messages.append(f"FAIL [{category}]: {failure}")
-                
-        # condition 1: check whether all active feature are in the feature model
+
         check(
             "Features",
             active.issubset(self.fm.features),
             f"Unknown active features: {sorted(active - self.fm.features)}"
-            )
-        
-        # condition 2: check whether root feature is in the active configuration
+        )
+
         check(
             "Root",
             self.root_feature in active,
             f"Root feature {self.root_feature} must be active."
-            )
+        )
 
-        # condition 3: check whether is satisfied all the Structural constraints i.e., mandatory, optional, xor, or.
+        # Structural constraints.
         for relation in ("mandatory", "optional", "xor", "or"):
             category = relation.upper()
             results[category] = True
 
-            for parent, children in self.fm.structural.get(relation, {}).items():
+            for parent, children in self.fm.structural.get(
+                relation, {}
+            ).items():
                 children = set(children)
                 selected = children & active
 
-                # For every structural relation: active child implies active parent.
-                # This is true for all structural relations Mandatory, Optional, XOR, and OR
+                # For every structural relation:
+                # active child implies active parent.
                 check(
                     category,
                     not selected or parent in active,
                     f"Active children {sorted(selected)} require "
                     f"their parent {parent} to be active."
-                    )
+                )
 
                 if parent not in active:
                     continue
-                
-                # For Mandatory relation: active parent implies active child. 
+
                 if relation == "mandatory":
                     missing = children - active
                     check(
@@ -1120,79 +1056,93 @@ class AdaptationEngine:
                         not missing,
                         f"{parent} is missing mandatory children: "
                         f"{sorted(missing)}"
-                        )
-                    
-                # For XOR relation: active parent implies exactly one active child. 
+                    )
+
                 elif relation == "xor":
                     check(
                         category,
                         len(selected) == 1,
                         f"{parent} needs exactly one child from "
                         f"{sorted(children)}; selected: {sorted(selected)}"
-                        )
+                    )
 
-                # For OR relation: active parent implies at least one active child. 
                 elif relation == "or":
                     check(
                         category,
                         bool(selected),
                         f"{parent} needs at least one child from "
                         f"{sorted(children)}."
-                        )
+                    )
 
-                
+                # Optional children need no minimum selection.
 
-        # condition 4: check whether is satisfies all the cross-tree constraints.
-        # check the requires constraints
+        # Cross-tree constraints.
         results["REQUIRES"] = True
-        for source, targets in self.fm.cross_tree.get("requires", {}).items():
+        for source, targets in self.fm.cross_tree.get(
+            "requires", {}
+        ).items():
             if source in active:
                 for target in targets:
-                    check("REQUIRES", target in active, f"{source} requires {target}.")
-                    
-        # check the excludes constraints
-        results["EXCLUDES"] = True
-        for source, targets in self.fm.cross_tree.get("excludes", {}).items():
-            if source in active:
-                for target in targets:
-                    check("EXCLUDES", target not in active, f"{source} and {target} cannot both be active.")
+                    check(
+                        "REQUIRES",
+                        target in active,
+                        f"{source} requires {target}."
+                    )
 
+        results["EXCLUDES"] = True
+        for source, targets in self.fm.cross_tree.get(
+            "excludes", {}
+        ).items():
+            if source in active:
+                for target in targets:
+                    check(
+                        "EXCLUDES",
+                        target not in active,
+                        f"{source} and {target} cannot both be active."
+                    )
 
         # Invocation selection must exist and contain active features.
-        check("INVOCATION", bool(invocation),
+        check(
+            "INVOCATION",
+            bool(invocation),
             "Choose invocation features from the dropdown and click Apply."
-            )
+        )
 
-        
-        check("INVOCATION", invocation.issubset(active),
-              f"Invocation features are inactive: "
-              f"{sorted(invocation - active)}"
-              )
+        check(
+            "INVOCATION",
+            invocation.issubset(active),
+            f"Invocation features are inactive: "
+            f"{sorted(invocation - active)}"
+        )
 
         # Existing graph uses directed structural and requires edges.
         # Every active feature except the model root must be reachable.
         if active.issubset(self.fm.features):
-            reachable = self.get_reachable_features(active, invocation & active)
+            reachable = self.get_reachable_features(
+                active,
+                invocation & active
+            )
 
             unreachable = active - reachable - {self.root_feature}
 
-            check("INVOCATION",
-                  not unreachable,
-                  f"No active invocation path to: {sorted(unreachable)}"
-                  )
+            check(
+                "INVOCATION",
+                not unreachable,
+                f"No active invocation path to: {sorted(unreachable)}"
+            )
         else:
-            check("INVOCATION",
-                  False,
-                  "Cannot verify paths while unknown active features exist."
-                  )
+            check(
+                "INVOCATION",
+                False,
+                "Cannot verify paths while unknown active features exist."
+            )
 
         summary = [
             f"{'PASS' if passed else 'FAIL'}: {category}"
             for category, passed in results.items()
-            ]
+        ]
 
         valid = all(results.values())
-        
         return valid, summary + [""] + messages
     
     

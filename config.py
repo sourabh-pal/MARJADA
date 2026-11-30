@@ -2,11 +2,7 @@
 
 class Configuration:
 
-    def __init__(
-        self,
-        feature_model,
-        active_features
-    ):
+    def __init__(self, feature_model, active_features):
 
         self.feature_model = feature_model
 
