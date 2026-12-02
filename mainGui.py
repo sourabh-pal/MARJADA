@@ -203,9 +203,7 @@ class MARJADAGUI:
         ttk.Label(header, text="Adaptation Request", style="Section.TLabel").grid(
             row=0, column=0, sticky="w")
         
-        self.invocation_button = ttk.Button(
-            header, text="Invocation Features", 
-            command=self.open_invocation_dropdown)
+        self.invocation_button = ttk.Button(header, text="Invocation Features", command=self.open_invocation_dropdown)
         
         self.invocation_button.grid(row=0, column=1, sticky="e", padx=(8, 0))
         self.invocation_popup = None
@@ -226,8 +224,7 @@ class MARJADAGUI:
         self.feature_combo.grid(row=1, column=1, sticky="ew", padx=8, pady=4)
         self.operation.bind("<<ComboboxSelected>>", 
                             lambda event: self.refresh_feature_combo())
-        self.apply_button = ttk.Button(right, text="Apply Adaptation",
-                                       command=self.apply_adaptation)
+        self.apply_button = ttk.Button(right, text="Apply Adaptation", command=self.apply_adaptation)
         self.apply_button.grid(row=2, column=0, sticky="ew", pady=8)
         
         
@@ -334,17 +331,25 @@ class MARJADAGUI:
         )
         self.result_text.delete("1.0", tk.END)
         self.result_text.insert(tk.END, report)
+        
+        
+        
+        
     def close_invocation_dropdown(self):
         popup = self.invocation_popup
         if popup is not None and popup.winfo_exists():
             popup.destroy()
         self.invocation_popup = None
+        
+        
+        
     def refresh_invocation_selection(self):
-        """Keep invocation features limited to active features."""
+        
+        #Keep invocation features limited to active features.
         if self.configuration is None or self.engine is None:
             self.invocation_features = set()
             self.invocation_button.configure(
-                text="Invocation Features ▼",
+                text="Invocation Features",
                 state="disabled"
             )
             return
@@ -361,21 +366,24 @@ class MARJADAGUI:
             ),
             state="normal"
         )
+        
+        
+        
     def open_invocation_dropdown(self):
+        
+        # first load the model from the directory
         if self.configuration is None or self.engine is None:
-            messagebox.showwarning(
-                "No Feature Model",
-                "Load a feature model first.",
-                parent=self.root
-            )
+            messagebox.showwarning("No Feature Model", "Load a feature model first.", parent=self.root)
             return
+        
+        
         # Clicking the button again closes the dropdown.
-        if (
-            self.invocation_popup is not None
-            and self.invocation_popup.winfo_exists()
-        ):
+        if (self.invocation_popup is not None and self.invocation_popup.winfo_exists()):
             self.close_invocation_dropdown()
             return
+        
+        
+        
         active_features = sorted(self.configuration.active)
         popup = tk.Toplevel(self.root)
         self.invocation_popup = popup
@@ -442,6 +450,11 @@ class MARJADAGUI:
                 text=feature,
                 variable=variable
             ).pack(anchor="w", padx=4, pady=3)
+            
+            
+            
+            
+            
         def apply_selection():
             selected = {
                 feature
@@ -466,16 +479,11 @@ class MARJADAGUI:
         buttons = ttk.Frame(frame)
         buttons.pack(fill=tk.X, pady=(10, 0))
         
-        ttk.Button(
-            buttons,
-            text="Cancel",
-            command=self.close_invocation_dropdown).pack(side=tk.RIGHT)
-            
-        ttk.Button(
-            buttons,
-            text="Apply",
-            command=apply_selection
-        ).pack(side=tk.RIGHT, padx=(0, 8))
+        # close invocation feature dropdown clicking cancel
+        ttk.Button(buttons, text="Cancel", command=self.close_invocation_dropdown).pack(side=tk.RIGHT)
+        
+        # Choose invocation features and close the dropdown
+        ttk.Button(buttons, text="Apply", command=apply_selection).pack(side=tk.RIGHT, padx=(0, 8))
         popup.bind("<Escape>", lambda event: self.close_invocation_dropdown())
         
         popup.update_idletasks()
@@ -977,11 +985,16 @@ class MARJADAGUI:
         if self.engine is None or self.configuration is None:
             messagebox.showwarning("No Feature Model", "Load a feature model first.", parent=self.root)
             return
+        
+        
+        #operation = self.operation.get()
+        #if operation not in ("ADD", "REMOVE"):
+        #    messagebox.showwarning("Operation required", "Choose ADD or REMOVE.", parent=self.root)
+        #    return
+        
         operation = self.operation.get()
         feature = self.feature_combo.get()
-        if operation not in ("ADD", "REMOVE"):
-            messagebox.showwarning("Operation required", "Choose ADD or REMOVE.", parent=self.root)
-            return
+        
         if feature not in self.fm.features:
             messagebox.showwarning("Feature required", "Choose a feature first.", parent=self.root)
             return

@@ -1,8 +1,5 @@
-"""Monotone A/R propagation over an immutable original configuration.
+"Created by Sourabh Pal"
 
-See SEMANTICS.md for the exact rule guards and UI request extension.
-No configuration mutation takes place until final validation succeeds.
-"""
 from collections import deque
 from types import SimpleNamespace
 from invocation_paths import iter_invocation_paths
@@ -13,20 +10,48 @@ class PropagationError(Exception):
 
 
 def adapt(engine, operation, feature, choose, choose_paths=None):
+    
+    # store active configuration before adaptation
     original = frozenset(engine.configuration.active)
+    
+    # Get the model, features, root and selected invocation features from the engine.
     fm = engine.fm
     features = set(fm.features)
     root = engine.root_feature
     invocations = set(engine.invocation_features)
-    structural = {kind: {p: set(cs) for p, cs in fm.structural.get(kind, {}).items()}
-                  for kind in ('mandatory', 'optional', 'xor', 'or')}
-    requires = {p: set(cs) for p, cs in fm.cross_tree.get('requires', {}).items()}
-    excludes = {p: set(cs) for p, cs in fm.cross_tree.get('excludes', {}).items()}
-    children = {f: set() for f in features}
+    
+    # Store structural relationships with each parent's children as a set.
+    structural = {
+        kind: {p: set(cs) for p, cs in fm.structural.get(kind, {}).items()}
+                  for kind in ('mandatory', 'optional', 'xor', 'or')
+                  }
+    
+    # Store the features required by each feature as a set.
+    requires = {
+        p: set(cs) for p, cs in fm.cross_tree.get('requires', {}).items()
+        }
+    
+    # Store the features excluded by each feature as a set.
+    excludes = {
+        p: set(cs) for p, cs in fm.cross_tree.get('excludes', {}).items()
+        }
+    
+    # Create an empty child set for each feature.
+    children = {
+        f: set() for f in features
+        }
+    
+    # Collect all structural children for each parent.
     for groups in structural.values():
         for p, cs in groups.items():
             children.setdefault(p, set()).update(cs)
-    edges = {f: children.get(f, set()) | requires.get(f, set()) for f in features}
+            
+    # Build directed edges from structural children and requires targets.
+    edges = {
+        f: children.get(f, set()) | requires.get(f, set()) for f in features
+        }
+    
+    # Initialize proposed additions, removals and propagation messages.
     additions, removals, trace = set(), set(), []
 
     def effective():
