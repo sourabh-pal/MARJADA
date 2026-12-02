@@ -1,49 +1,26 @@
-# MARJADA
+# MARJADA — consolidated release
 
-**Model-based Adaptive Reconstruction for Just-In-Time Activation and Deactivation**
+**Model-based Adaptive Reconstruction for Just-in-time Activation and Deactivation**
 
 > **WORK IN PROGRESS**
 
-MARJADA is a model-based tool for verifying the implementability and realisability of runtime configurations in dynamically adaptable systems.
+MARJADA is a model-based tool for verifying the implementability and realisability 
+of runtime configurations in dynamically adaptable systems.
 
-The tool verifies whether the current dynamic configuration remains realisable after a runtime adaptation. Whenever a feature is activated or deactivated, MARJADA reconstructs the resulting configuration and verifies whether the adapted configuration satisfies the required realisability conditions.
-
-## Overview
-
-Runtime adaptation can change the configuration of a system by activating or deactivating features. However, an adaptation may introduce inconsistencies with the dependencies and relations among the features.
-
-MARJADA addresses this problem by verifying the resulting configuration after each runtime adaptation.
+The tool verifies whether the current dynamic configuration remains realisable after 
+a runtime adaptation. Whenever a feature is activated or deactivated, MARJADA 
+reconstructs the resulting configuration and verifies whether the adapted configuration 
+satisfies the required realisability conditions.
 
 
-## Main Features
+## Start
 
-MARJADA currently supports:
-
-* Runtime activation of features.
-* Runtime deactivation of features.
-* Reconstruction of the configuration after an adaptation.
-* Verification of feature Runtime adaptation.
-* Verification of Realisability of the valid configuration.
-
-
-## Runtime Adaptation
-
-For an activation request, MARJADA reconstructs the configuration required by the requested feature and checks whether the resulting configuration is realisable.
-
-For a deactivation request, MARJADA determines which dependent features are affected and verifies whether the resulting configuration remains realisable after the requested feature is removed.
-
-An adaptation is applied only when the resulting configuration satisfies the required conditions.
-
-## Installation
-
-MARJADA requires **Python 3**.
-
-Install Python 3 on your system and verify the installation:
+Use Python 3 with Tkinter installed. No third-party Python packages are required,
+And verify the installation:
 
 ```bash
 python3 --version
 ```
-
 Then clone this repository:
 
 ```bash
@@ -51,33 +28,34 @@ git clone <repository-url>
 cd MARJADA
 ```
 
-## Running MARJADA
-
-Run the main program using:
+Open a terminal in the extracted MARJADA folder and run:
 
 ```bash
 python3 main.py
 ```
 
-The MARJADA interface will then start and allow runtime configuration adaptations to be analysed and verified.
+On macOS the application uses Tk's native Aqua theme when available.
 
-## Project Status
+## Workflow
 
-This project is currently **work in progress**.
+1. File > Open Feature Model: choose Example/teastore.txt, or your own model file.
+2. Choose Invocation Features from active features, then Apply. The TeaStore
+   examples use WebUI as an invocation feature.
+3. Verify Configuration checks the current configuration without changing it.
+4. Choose ADD or REMOVE, select one feature, and click Apply Adaptation.
+5. Browse invocation paths first, select one or several, then Show.
+   No returns to path selection; Yes confirms.
+7. Show Model > Whole Feature Model / Barebone Model / Current Configuration
+   > Apply opens a diagram.
+   Barebone means the original initial set, not the current adapted state.
 
-The implementation and documentation are still being developed, and additional features, verification capabilities, and case studies will be added in future versions.
 
-## Research
+## Examples
 
-MARJADA is developed as part of research on:
+* Example/teastore.txt: the supplied 22-feature TeaStore case.
 
-* Feature-model-based configuration.
-* Runtime adaptation.
-* Formal verification.
-* Distributed and microservice-based systems.
-* Configuration realisability.
 
 
 ## License
 
-License information will be added in a future version.
+The original LICENSE file is included unchanged.
