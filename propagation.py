@@ -132,16 +132,43 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                 
                 for parent in sorted(children):
                     for child in sorted(children[parent]):
-                        if child in additions and parent not in original | additions and parent not in removals:
+                        
+                        # propagation for Father Addition
+                        # if child is adding then father also adding
+                        # if father is not present in the configuration and additions
+                        # child is adding the the adaptation
+                        # Father is not removal
+                        if (child in additions 
+                            and parent not in (original | additions) 
+                            and parent not in removals
+                            ):
                             include(parent, 'Fat+')
-                        if parent in removals and child in original - removals and child not in additions:
+                        
+                        # propagation for Father Removal
+                        # if child is removing then father is also removing.
+                        # if child present in the configuration 
+                        # child is not under addition
+                        if (parent in removals 
+                            and child in (original - removals) 
+                            and child not in additions
+                            ):
                             remove(child, 'Fat-')
                             
-                for kind, relation in (('M rho+', structural['mandatory']), ('M rho+', requires)):
+                            
+                # propagation for mandatory and require addition
+                # if source is adding the target is adding: in case of require
+                # if father is adding the child is adding: in case of mandatory
+                for kind, relation in (('M rho+', structural['mandatory']),
+                                       ('M rho+', requires)):
                     for source in sorted(relation):
                         for target in sorted(relation[source]):
-                            if source in additions and target not in original | additions and target not in removals:
+                            if (source in additions 
+                                and target not in (original | additions) 
+                                and target not in removals):
                                 include(target, kind)
+                                
+                                
+                                
                 for source in sorted(requires):
                     for target in sorted(requires[source]):
                         if target in removals and source in original - removals and source not in additions:
