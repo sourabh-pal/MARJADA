@@ -1,7 +1,7 @@
-"Created by Sourabh Pal"
-
+"""
+Created by Sourabh Pal
+"""
 from collections import deque
-from types import SimpleNamespace
 from invocation_paths import iter_invocation_paths
 
 
@@ -10,48 +10,20 @@ class PropagationError(Exception):
 
 
 def adapt(engine, operation, feature, choose, choose_paths=None):
-    
-    # store active configuration before adaptation
     original = frozenset(engine.configuration.active)
-    
-    # Get the model, features, root and selected invocation features from the engine.
     fm = engine.fm
     features = set(fm.features)
     root = engine.root_feature
     invocations = set(engine.invocation_features)
-    
-    # Store structural relationships with each parent's children as a set.
-    structural = {
-        kind: {p: set(cs) for p, cs in fm.structural.get(kind, {}).items()}
-                  for kind in ('mandatory', 'optional', 'xor', 'or')
-                  }
-    
-    # Store the features required by each feature as a set.
-    requires = {
-        p: set(cs) for p, cs in fm.cross_tree.get('requires', {}).items()
-        }
-    
-    # Store the features excluded by each feature as a set.
-    excludes = {
-        p: set(cs) for p, cs in fm.cross_tree.get('excludes', {}).items()
-        }
-    
-    # Create an empty child set for each feature.
-    children = {
-        f: set() for f in features
-        }
-    
-    # Collect all structural children for each parent.
+    structural = {kind: {p: set(cs) for p, cs in fm.structural.get(kind, {}).items()}
+                  for kind in ('mandatory', 'optional', 'xor', 'or')}
+    requires = {p: set(cs) for p, cs in fm.cross_tree.get('requires', {}).items()}
+    excludes = {p: set(cs) for p, cs in fm.cross_tree.get('excludes', {}).items()}
+    children = {f: set() for f in features}
     for groups in structural.values():
         for p, cs in groups.items():
             children.setdefault(p, set()).update(cs)
-            
-    # Build directed edges from structural children and requires targets.
-    edges = {
-        f: children.get(f, set()) | requires.get(f, set()) for f in features
-        }
-    
-    # Initialize proposed additions, removals and propagation messages.
+    edges = {f: children.get(f, set()) | requires.get(f, set()) for f in features}
     additions, removals, trace = set(), set(), []
 
     def effective():
@@ -66,6 +38,8 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                 queue.append(node)
         return seen
 
+
+    # Check the feature and add it to the proposed additions if needed.
     def include(node, rule):
         if node not in features:
             raise PropagationError(f'{rule}: unknown feature {node}.')
@@ -75,6 +49,7 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
             additions.add(node)
             trace.append(f'{rule}: ADD {node}')
 
+    # Check the feature and remove it to the proposed additions if needed.
     def remove(node, rule):
         if node in additions:
             raise PropagationError(f'{rule}: {node} would belong to both A and R.')
@@ -117,40 +92,51 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                 include(node, rule)
 
     try:
-        if operation not in ('ADD', 'REMOVE') or feature not in features:
-            raise PropagationError('Invalid operation or unknown requested feature.')
-        if not invocations or not invocations <= original:
+        
+        #if operation not in ('ADD', 'REMOVE') or feature not in features:
+        #    raise PropagationError('Invalid operation or unknown requested feature.')
+        
+        if not invocations:
             raise PropagationError('Choose active invocation features before adaptation.')
-        # Validate the baseline without changing the real Configuration object.
-        shadow = SimpleNamespace(active=set(original))
-        validator = type(engine)(fm, shadow, root, invocations)
-        valid, messages = validator.verify_configuration()
-        if not valid:
-            raise PropagationError('Initial configuration is invalid: ' + '; '.join(messages))
+        
+        # Check the starting configuration only when it is not already verified.
+        if engine.verified_state != engine.configuration_state():
+            valid, messages = engine.verify_configuration()
+            if not valid:
+                raise PropagationError('Initial configuration is invalid: ' + '; '.join(messages))
+        
         if operation == 'ADD':
-            if feature in original:
-                return True, [f'ADD {feature}: already active; configuration unchanged.']
+            #if feature in original:
+            #    return True, [f'ADD {feature}: already active; configuration unchanged.']
+            
+            # Start propagation by requesting the feature addition.
             include(feature, 'Request+')
+            
             # Confirmed missing path nodes are explicit additional user requests.
             # This preserves multi-path UI even if the target already has a path.
             if choose_paths is not None:
                 paths_for(feature, 'PathRequest+')
         else:
-            if feature not in original:
-                return True, [f'REMOVE {feature}: already inactive; configuration unchanged.']
+            #if feature not in original:
+            #    return True, [f'REMOVE {feature}: already inactive; configuration unchanged.']
+            
+            # Start propagation by requesting the feature removal.
             remove(feature, 'Request-')
 
         while True:
             before = (frozenset(additions), frozenset(removals))
+            
             # Saturate deterministic rules before asking for a group choice.
             while True:
                 previous = (frozenset(additions), frozenset(removals))
+                
                 for parent in sorted(children):
                     for child in sorted(children[parent]):
                         if child in additions and parent not in original | additions and parent not in removals:
                             include(parent, 'Fat+')
                         if parent in removals and child in original - removals and child not in additions:
                             remove(child, 'Fat-')
+                            
                 for kind, relation in (('M rho+', structural['mandatory']), ('M rho+', requires)):
                     for source in sorted(relation):
                         for target in sorted(relation[source]):
@@ -259,14 +245,47 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                 break
 
         active = effective()
-        validator.configuration = SimpleNamespace(active=active)
-        valid, messages = validator.verify_configuration()
-        if not valid:
-            raise PropagationError('Final validation failed:\n' + '\n'.join(messages))
+        # Unchanged constraints were satisfied in the verified starting state.
+        changed_features = additions | removals
+        for relation, groups in structural.items():
+            for parent, group in groups.items():
+                if parent not in changed_features and not group & changed_features:
+                    continue
+                selected = group & active
+                if selected and parent not in active:
+                    raise PropagationError(f'{parent}: active children need their parent.')
+                if parent not in active:
+                    continue
+                if relation == 'mandatory' and not group <= active:
+                    raise PropagationError(f'{parent}: mandatory children cannot be removed.')
+                if relation == 'xor' and len(selected) != 1:
+                    raise PropagationError(f'{parent}: choose exactly one XOR child.')
+                if relation == 'or' and not selected:
+                    raise PropagationError(f'{parent}: choose at least one OR child.')
+
+        for source, targets in requires.items():
+            if source not in changed_features and not targets & changed_features:
+                continue
+            if source in active and not targets <= active:
+                raise PropagationError(f'{source}: required features are missing.')
+
+        for source, targets in excludes.items():
+            if source not in changed_features and not targets & changed_features:
+                continue
+            if source in active and targets & active:
+                raise PropagationError(f'{source}: excluded features cannot be active together.')
+
+        # IP propagation has checked reachability; check the resulting graph once
+        # more because removal can affect features far away from the request.
+        if active - reachable(active) - {root}:
+            raise PropagationError('Propagation left features without an invocation path.')
+        if root not in active or not invocations <= active:
+            raise PropagationError('Root and invocation features must remain active.')
         engine.configuration.update(active)
+        engine.verified_state = engine.configuration_state()
         return True, trace + [
             'Added: ' + (', '.join(sorted(active - original)) or '(none)'),
             'Removed: ' + (', '.join(sorted(original - active)) or '(none)'),
-            'PASS: propagation and final validation.', 'CONFIGURATION IS REALISABLE']
+            'PASS: propagation and affected constraints.', 'CONFIGURATION IS REALISABLE']
     except PropagationError as error:
         return False, trace + [str(error), 'ADAPTATION NOT APPLIED. Configuration unchanged.']

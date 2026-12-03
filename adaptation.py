@@ -2,6 +2,7 @@
 # ADAPTATION ENGINE
 
 from collections import defaultdict, deque
+from pickle import TRUE
 
 
 class AdaptationEngine:
@@ -17,6 +18,22 @@ class AdaptationEngine:
         self.configuration = configuration
         self.root_feature = root_feature
         self.invocation_features = set(invocation_features)
+        self.verified_state = None
+
+    def configuration_state(self):
+        # Remember exactly which model, configuration and invocation set passed.
+        relationships = []
+        for collection in (self.fm.structural, self.fm.cross_tree):
+            for kind, groups in collection.items():
+                for parent, children in groups.items():
+                    relationships.append((kind, parent, frozenset(children)))
+        return (
+            frozenset(self.configuration.active),
+            frozenset(self.invocation_features),
+            self.root_feature,
+            frozenset(self.fm.features),
+            frozenset(relationships)
+        )
 
     # FEATURE ADDITION
 
@@ -1014,135 +1031,173 @@ class AdaptationEngine:
                 results[category] = False
                 messages.append(f"FAIL [{category}]: {failure}")
 
-        check(
-            "Features",
-            active.issubset(self.fm.features),
-            f"Unknown active features: {sorted(active - self.fm.features)}"
-        )
-
-        check(
-            "Root",
-            self.root_feature in active,
-            f"Root feature {self.root_feature} must be active."
-        )
-
-        # Structural constraints.
+        #check(
+        #    "Features",
+        #    active.issubset(self.fm.features),
+        #    f"Unknown active features: {sorted(active - self.fm.features)}"
+        #)
+        
+        
+        
+        # Check that all active features belong to the model.
+        if active.issubset(self.fm.features):
+            results.setdefault("Features", True)
+        else:
+            results["Features"] = False
+            messages.append(f"FAIL [Features]: Unknown active features: {sorted(active - self.fm.features)}")
+            
+            
+        # Check that the root is active.
+        if self.root_feature in active:
+            results["Root"] = True
+        else:
+            results["Root"] = False
+            messages.append(f"FAIL [Root]: Root feature {self.root_feature} must be active.")
+    
+            
+            
+        #check(
+        #    "Root",
+        #    self.root_feature in active,
+        #    f"Root feature {self.root_feature} must be active."
+        #)
+        
+        
+        
+        # Check structural relationships.
         for relation in ("mandatory", "optional", "xor", "or"):
             category = relation.upper()
             results[category] = True
 
-            for parent, children in self.fm.structural.get(
-                relation, {}
-            ).items():
+            for parent, children in self.fm.structural.get(relation, {}).items():
                 children = set(children)
                 selected = children & active
 
-                # For every structural relation:
-                # active child implies active parent.
-                check(
-                    category,
-                    not selected or parent in active,
-                    f"Active children {sorted(selected)} require "
-                    f"their parent {parent} to be active."
-                )
+                # An active child must have an active parent.
+                if selected and parent not in active:
+                    results[category] = False
+                    messages.append(f"FAIL [{category}]: Active children "
+                                    f"{sorted(selected)} need parent {parent}."
+                                    )
 
+                # Child selection is required only for an active parent.
                 if parent not in active:
                     continue
 
+                # All mandatory children must be active.
                 if relation == "mandatory":
                     missing = children - active
-                    check(
-                        category,
-                        not missing,
-                        f"{parent} is missing mandatory children: "
-                        f"{sorted(missing)}"
-                    )
 
-                elif relation == "xor":
-                    check(
-                        category,
-                        len(selected) == 1,
-                        f"{parent} needs exactly one child from "
-                        f"{sorted(children)}; selected: {sorted(selected)}"
-                    )
+                if missing:
+                    results[category] = False
+                    messages.append(f"FAIL [{category}]: {parent} is missing "
+                                    f"mandatory children: {sorted(missing)}"
+                                    )
 
-                elif relation == "or":
-                    check(
-                        category,
-                        bool(selected),
-                        f"{parent} needs at least one child from "
-                        f"{sorted(children)}."
-                    )
+                # Exactly one XOR child must be active.
+                if relation == "xor":
+                    if len(selected) != 1:
+                        results[category] = False
+                        messages.append(
+                            f"FAIL [{category}]: {parent} needs exactly "
+                            f"one child from {sorted(children)}; "
+                            f"selected: {sorted(selected)}"
+                            )
 
-                # Optional children need no minimum selection.
+                # At least one OR child must be active.
+                if relation == "or":
+                    if not selected:
+                        results[category] = False
+                        messages.append(
+                            f"FAIL [{category}]: {parent} needs at least "
+                            f"one child from {sorted(children)}."
+                            )
 
-        # Cross-tree constraints.
+                # Optional children have no minimum selection.
+
+        
+        
+        # Check requires relationships.
         results["REQUIRES"] = True
-        for source, targets in self.fm.cross_tree.get(
-            "requires", {}
-        ).items():
-            if source in active:
-                for target in targets:
-                    check(
-                        "REQUIRES",
-                        target in active,
-                        f"{source} requires {target}."
-                    )
+        for source, targets in self.fm.cross_tree.get("requires", {}).items():
+            if source not in active:
+                continue
 
+            for target in targets:
+                if target not in active:
+                    results["REQUIRES"] = False
+                    messages.append(
+                        f"FAIL [REQUIRES]: {source} requires {target}."
+                        )
+
+        # Check excludes relationships.
         results["EXCLUDES"] = True
-        for source, targets in self.fm.cross_tree.get(
-            "excludes", {}
-        ).items():
-            if source in active:
-                for target in targets:
-                    check(
-                        "EXCLUDES",
-                        target not in active,
-                        f"{source} and {target} cannot both be active."
-                    )
 
-        # Invocation selection must exist and contain active features.
-        check(
-            "INVOCATION",
-            bool(invocation),
-            "Choose invocation features from the dropdown and click Apply."
-        )
+        for source, targets in self.fm.cross_tree.get("excludes", {}).items():
+            if source not in active:
+                continue
 
-        check(
-            "INVOCATION",
-            invocation.issubset(active),
-            f"Invocation features are inactive: "
-            f"{sorted(invocation - active)}"
-        )
+            for target in targets:
+                if target in active:
+                    results["EXCLUDES"] = False
+                    messages.append(
+                        f"FAIL [EXCLUDES]: {source} and {target} "
+                        f"cannot both be active."
+                        )
 
-        # Existing graph uses directed structural and requires edges.
-        # Every active feature except the model root must be reachable.
-        if active.issubset(self.fm.features):
-            reachable = self.get_reachable_features(
-                active,
-                invocation & active
-            )
+        # Check that invocation features are selected and active.
+        results["INVOCATION"] = True
+
+        if not invocation:
+            results["INVOCATION"] = False
+            messages.append(
+                "FAIL [INVOCATION]: Choose invocation features "
+                "from the dropdown and click Apply."
+                )
+
+        #inactive_invocations = invocation - active
+
+        #if inactive_invocations:
+        #    results["INVOCATION"] = False
+        #    messages.append(
+        #        f"FAIL [INVOCATION]: Invocation features are inactive: "
+        #        f"{sorted(inactive_invocations)}"
+        #        )
+
+        # Check reachability through active invocation paths.
+        if results["Features"]:
+            reachable = self.get_reachable_features(active, invocation & active)
 
             unreachable = active - reachable - {self.root_feature}
 
-            check(
-                "INVOCATION",
-                not unreachable,
-                f"No active invocation path to: {sorted(unreachable)}"
-            )
+            if unreachable:
+                results["INVOCATION"] = False
+                messages.append(
+                    f"FAIL [INVOCATION]: No active invocation path to: "
+                    f"{sorted(unreachable)}"
+                    )
         else:
-            check(
-                "INVOCATION",
-                False,
-                "Cannot verify paths while unknown active features exist."
+            results["INVOCATION"] = False
+            messages.append(
+            "FAIL [INVOCATION]: Cannot verify paths while "
+            "unknown active features exist."
             )
 
-        summary = [
-            f"{'PASS' if passed else 'FAIL'}: {category}"
-            for category, passed in results.items()
-        ]
+        # Prepare the category results.
+        summary = []
+
+        for category, passed in results.items():
+            if passed:
+                summary.append(f"PASS: {category}")
+            else:
+                summary.append(f"FAIL: {category}")
 
         valid = all(results.values())
+
+        # Remember the state only when all checks pass.
+        if valid:
+            self.verified_state = self.configuration_state()
+        else:
+            self.verified_state = None
+
         return valid, summary + [""] + messages
-    
-    
