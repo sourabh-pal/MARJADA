@@ -156,8 +156,8 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                             
                             
                 # propagation for mandatory and require addition
-                # if source is adding the target is adding: in case of require
-                # if father is adding the child is adding: in case of mandatory
+                # if source is adding then the target is adding: in case of require
+                # if father is adding then the child is adding: in case of mandatory
                 for kind, relation in (('M rho+', structural['mandatory']),
                                        ('M rho+', requires)):
                     for source in sorted(relation):
@@ -168,47 +168,80 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                                 include(target, kind)
                                 
                                 
-                                
+                # propagation for require removal
+                # if target is removing then the source is also removing: in case of require               
                 for source in sorted(requires):
                     for target in sorted(requires[source]):
-                        if target in removals and source in original - removals and source not in additions:
+                        if (target in removals 
+                            and source in (original - removals) 
+                            and source not in additions):
                             remove(source, 'rho-')
+                            
+                            
+                # propagation for XOR child activation and removal
+                # Remove other active XOR siblings when a child is added.
                 for parent, siblings in sorted(structural['xor'].items()):
                     for child in sorted(siblings & additions):
                         for sibling in sorted((siblings - {child}) & (original - removals)):
                             remove(sibling, 'X+ SIB')
+                            
+                            
+                # propagation for exclude 
                 for source in sorted(excludes):
                     for target in sorted(excludes[source]):
+                        # if source added in the configuration then target will remove
                         if source in additions and target in original - removals:
                             remove(target, 'chi+')
+                        
+                        # if target added in the configuration then source will remove
                         if target in additions and source in original - removals:
                             remove(source, 'chi-')
+                
+                # Stop this loop when no new additions or removals occur.
                 if previous == (frozenset(additions), frozenset(removals)):
                     break
 
+            
+            # Select and add children for a newly added XOR/OR parent
+            # when none of its children are active or scheduled for addition.
             changed = False
             for kind in ('xor', 'or'):
                 for parent, group in sorted(structural[kind].items()):
                     # Literal premise from the supplied figure: C union A, not E.
                     if parent in additions and not group & (original | additions):
                         candidates = sorted(group - removals)
+                        
+                        # Stop adaptation if no child is available for selection.
                         if not candidates:
                             raise PropagationError(f'{kind.upper()} {parent}: no permitted child.')
+                        
+                        # Automatically select the only available child.
                         if len(candidates) == 1:
                             answer = {candidates[0]}
+                            
                         else:
+                            
+                            # Let the user select exactly one XOR child or one or more OR children.
                             multiple = kind == 'or'
-                            instruction = 'choose one or more children' if multiple else 'choose one child'
+                            instruction = (
+                                'choose one or more children' 
+                                if multiple 
+                                else 'choose one child'
+                                )
+                            
                             answer = choose(f'{kind.upper()} for {parent}: {instruction}',
                                             candidates, multiple, set())
+                            
                             if answer is None:
                                 raise PropagationError('Feature selection cancelled.')
+                            
                             answer = set(answer)
                             if (not answer or not answer <= set(candidates)
                                     or (not multiple and len(answer) != 1)):
                                 raise PropagationError(
                                     'Choose one or more permitted children.' if multiple
                                     else 'Choose exactly one permitted child.')
+                        
                         for child in sorted(answer):
                             include(child, 'OrX+ FAT')
                         changed = True
@@ -217,6 +250,9 @@ def adapt(engine, operation, feature, choose, choose_paths=None):
                     break
             if changed:
                 continue
+            
+            
+            
             reached = reachable(effective())
             missing = sorted(additions - reached - {root})
             if missing:
