@@ -1,4 +1,6 @@
-#Created by Sourabh Pal
+"""
+Created by Sourabh Pal
+"""
 
 import tkinter as tk
 from mainGui import MARJADAGUI

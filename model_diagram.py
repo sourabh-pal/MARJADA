@@ -1,4 +1,7 @@
-"""Dependency-free feature-model diagram data, layout and Tk canvas viewer."""
+"""
+Created by Sourabh Pal
+"""
+
 from collections import deque
 import tkinter as tk
 from tkinter import ttk

@@ -1,4 +1,7 @@
-#Created by Sourabh Pal
+"""
+Created by Sourabh Pal
+"""
+
 # ADAPTATION ENGINE
 
 from collections import defaultdict, deque

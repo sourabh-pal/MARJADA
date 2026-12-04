@@ -1,4 +1,6 @@
-#Created by Sourabh Pal
+"""
+Created by Sourabh Pal
+"""
 
 from propagation import adapt
 
